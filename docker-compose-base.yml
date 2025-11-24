@@ -1,0 +1,29 @@
+services:
+
+  product-postgres:
+    image: postgres:17.4-alpine
+    container_name: product-postgres
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: product
+    volumes:
+      - ./infrastructure/databases/product:/docker-entrypoint-initdb.d:ro
+    ports:
+      - "5434:5432"
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U postgres -p 5432" ]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+
+#  keycloak-postgres:
+#    extends:
+#      file: docker-compose-security.yml
+#      service: keycloak-postgres
+#
+#  keycloak:
+#    extends:
+#      file: docker-compose-security.yml
+#      service: keycloak
+#

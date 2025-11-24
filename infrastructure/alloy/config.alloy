@@ -1,0 +1,99 @@
+//отправка логов в локи. логи пушатся в "http://loki:3100/loki/api/v1/push"
+
+loki.write "local" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}
+
+// обноружение докер контейнеров. сканирует докер через сокет "unix:///var/run/docker.sock"
+// обновление списка контейнеров каждые 5 сек
+
+discovery.docker "containers" {
+  host             = "unix:///var/run/docker.sock"
+  refresh_interval = "5s"
+}
+
+//извлекает имя контейнера "container".
+//добавляет статические метки "job=docker","host=hostname"
+//создает метку service из имени контейнера. добавляет метку stream (stdout,stderr \)
+
+discovery.relabel "containers" {
+  targets = discovery.docker.containers.targets
+
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex         = "/(.*)"
+    target_label  = "container"
+  }
+
+  rule {
+    target_label = "job"
+    replacement  = "docker"
+  }
+
+  rule {
+    target_label = "host"
+    replacement  = constants.hostname
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex         = "/(.*)"
+    target_label  = "service"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_log_stream"]
+    target_label  = "stream"
+  }
+}
+
+//источник логов из контейнеров loki.source.docker "containers"
+// читает логи всех докер контейнеров. применяет правила релейбл. отправляет логи в локи
+
+loki.source.docker "containers" {
+  host          = "unix:///var/run/docker.sock"
+  targets       = discovery.docker.containers.targets
+  relabel_rules = discovery.relabel.containers.rules
+  forward_to    = [loki.write.local.receiver]
+}
+
+//Приёмник OpenTelemetry (OTLP)
+//  otelcol.receiver.otlp "default" {...}
+//  Слушает traces/metrics* на портах 4317 (gRPC) и 4318 (НТТР).
+//  Трейсы перенаправляются в Tempo.
+//  Метрики -> в Prometheus.
+
+otelcol.receiver.otlp "default" {
+  grpc {
+    endpoint = "0.0.0.0:4317"
+  }
+  http {
+    endpoint = "0.0.0.0:4318"
+  }
+  output {
+    traces = [otelcol.exporter.otlp.tempo.input]
+    metrics = [otelcol.exporter.prometheus.default.input]
+  }
+}
+
+//Экспортеры
+//  Tempo ('otelcol.exporter.otlp "tempo" )
+//  →> получает трейсы, работает без TLS (insecure=true).
+
+otelcol.exporter.otlp "tempo" {
+  client {
+    endpoint = "tempo:4317"
+    tls {
+      insecure = true
+    }
+  }
+}
+
+//Prometheus*(' otelcol.exporter.prometheus "default"")
+//  →> принимает метрики
+
+otelcol.exporter.prometheus "default" {
+  forward_to = []
+}
